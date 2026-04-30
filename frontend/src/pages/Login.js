@@ -33,7 +33,7 @@ const Login = () => {
       <div className="auth-card">
         <div className="auth-header">
           <LogIn className="auth-icon" />
-          <h2>Welcome Back</h2>
+          <h2>Student Task Management System</h2>
         </div>
         
         {error && <div className="auth-error">{error}</div>}

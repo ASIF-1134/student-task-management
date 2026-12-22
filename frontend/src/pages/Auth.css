@@ -13,7 +13,9 @@
   max-width: 400px;
   padding: 2.5rem 2rem;
   border-radius: 0.75rem;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.1),
+    0 2px 4px -1px rgba(0, 0, 0, 0.06);
 }
 
 .auth-header {
@@ -113,4 +115,12 @@
 
 .password-input-container input {
   padding-right: 2.5rem;
+}
+.auth-header p {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 6px;
+}
+.auth-error {
+  color: var(--red);
 }

@@ -1,182 +1,314 @@
-import React, { useState, useEffect, useContext } from 'react';
-import { LogOut, Trash2, CheckCircle, Search } from 'lucide-react';
+import React, { useState, useEffect, useContext, useCallback } from 'react';
+import {
+  LogOut,
+  Trash2,
+  CircleCheck,
+  Circle,
+  Search,
+  CalendarDays,
+  ListChecks,
+  Plus,
+} from 'lucide-react';
 import api from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import './Dashboard.css';
 
-const Dashboard = () => {
-  const { user, logout } = useContext(AuthContext);
+const blankTask = { task_title: '', description: '', due_date: '', priority: 'Medium' };
+
+function dueLabel(task, today) {
+  if (!task.due_date) return { label: 'No due date', style: '' };
+  const due = new Date(task.due_date + 'T00:00:00');
+  const days =
+    (Date.UTC(due.getFullYear(), due.getMonth(), due.getDate()) -
+      Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
+    86400000;
+  const label = due.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: due.getFullYear() !== today.getFullYear() ? 'numeric' : undefined,
+  });
+  if (task.status === 'Completed') return { label, style: '' };
+  if (days < 0) return { label: 'Overdue · ' + label, style: 'late' };
+  if (days === 0) return { label: 'Today', style: 'today' };
+  if (days === 1) return { label: 'Tomorrow', style: '' };
+  return { label, style: '' };
+}
+
+function Dashboard() {
+  const { logout } = useContext(AuthContext);
   const [tasks, setTasks] = useState([]);
-  const [newTask, setNewTask] = useState({ task_title: '', description: '', due_date: '', priority: 'Medium' });
-  const [filter, setFilter] = useState('All'); 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [newTask, setNewTask] = useState(blankTask);
+  const [filter, setFilter] = useState('All');
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(null);
+
+  const handleFailure = useCallback(
+    (err) => {
+      if (err.response?.status === 401) return logout(true);
+      setError(
+        err.response?.data?.error ||
+          'Could not reach the task server. Check your connection and try again.'
+      );
+    },
+    [logout]
+  );
+
+  const refresh = useCallback(
+    async (signal) => {
+      setBusy(true);
+      setError('');
+      try {
+        const { data } = await api.get('/tasks', { signal });
+        if (!signal?.aborted) setTasks(data.tasks);
+      } catch (err) {
+        if (!signal?.aborted) handleFailure(err);
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
+    },
+    [handleFailure]
+  );
 
   useEffect(() => {
-    if (user && user.userId) fetchTasks();
-  }, [user]);
+    const controller = new AbortController();
+    refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
 
-  const fetchTasks = async () => {
+  async function change(operation, afterSave) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const { data } = await api.get(`/tasks/${user.userId}`);
-      if (data.tasks) setTasks(data.tasks);
+      await operation();
+      afterSave?.();
+      setDeleting(null);
+      await refresh();
     } catch (err) {
-      console.error('Error fetching tasks:', err);
+      handleFailure(err);
+      setBusy(false);
     }
-  };
+  }
 
-  const handleInputChange = (e) => {
-    setNewTask({ ...newTask, [e.target.name]: e.target.value });
-  };
+  function handleInput(event) {
+    const { name, value } = event.target;
+    setNewTask((previous) => ({ ...previous, [name]: value }));
+  }
 
-  const handleAddTask = async (e) => {
-    e.preventDefault();
-    try {
-      await api.post('/tasks', { ...newTask, user_id: user.userId });
-      setNewTask({ task_title: '', description: '', due_date: '', priority: 'Medium' });
-      fetchTasks();
-    } catch (err) {
-      console.error('Error adding task:', err);
-    }
-  };
+  function addTask(event) {
+    event.preventDefault();
+    if (!newTask.task_title.trim()) return setError('Enter a task title.');
+    change(
+      () => api.post('/tasks', newTask),
+      () => {
+        setNewTask(blankTask);
+        setFilter('All');
+        setQuery('');
+      }
+    );
+  }
 
-  const handleDelete = async (taskId) => {
-    try {
-      await api.delete(`/tasks/${taskId}`);
-      fetchTasks(); 
-    } catch (err) {
-      console.error('Error deleting task:', err);
-    }
-  };
-
-  const handleToggleStatus = async (taskId, currentStatus) => {
-    try {
-      const newStatus = currentStatus === 'Pending' ? 'Completed' : 'Pending';
-      await api.put(`/tasks/${taskId}`, { status: newStatus });
-      fetchTasks();
-    } catch (err) {
-      console.error('Error updating task:', err);
-    }
-  };
-
-  const getSmartDate = (dateString) => {
-    if (!dateString) return { text: '', className: '' };
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const due = new Date(dateString);
-    due.setHours(0, 0, 0, 0);
-    const diffDays = Math.ceil((due - today) / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) return { text: `Overdue (${dateString})`, className: 'date-overdue' };
-    if (diffDays === 0) return { text: 'Due Today', className: 'date-today' };
-    if (diffDays === 1) return { text: 'Due Tomorrow', className: '' };
-    return { text: `Due: ${dateString}`, className: '' };
-  };
-
-  const filteredTasks = tasks.filter(task => {
-    const matchesFilter = filter === 'All' || task.status === filter;
-    const matchesSearch = task.task_title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          (task.description && task.description.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesFilter && matchesSearch;
-  }).sort((a, b) => new Date(a.due_date) - new Date(b.due_date));
-
-  const completedCount = tasks.filter(t => t.status === 'Completed').length;
-  const progressPercentage = tasks.length === 0 ? 0 : Math.round((completedCount / tasks.length) * 100);
+  const today = new Date();
+  const term = query.trim().toLowerCase();
+  const visible = tasks
+    .filter((task) => filter === 'All' || task.status === filter)
+    .filter((task) =>
+      [task.task_title, task.description].some((value) => value?.toLowerCase().includes(term))
+    )
+    .sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed'));
+  const completed = tasks.filter((task) => task.status === 'Completed').length;
+  const counts = { All: tasks.length, Pending: tasks.length - completed, Completed: completed };
+  const percent = tasks.length ? Math.round((100 * completed) / tasks.length) : 0;
 
   return (
-    <div className="dashboard-container">
-      <header className="dashboard-header">
-        <h1>My Tasks</h1>
-        <button onClick={logout} className="btn btn-icon">
-          <LogOut size={18} /> Logout
-        </button>
+    <>
+      <header className="topbar">
+        <div className="container nav">
+          <span className="brand">
+            <ListChecks aria-hidden="true" /> Student Planner
+          </span>
+          <button className="signout" onClick={() => logout()}>
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
       </header>
-
-      <div className="progress-wrapper">
-        <div className="progress-fill" style={{ width: `${progressPercentage}%` }}></div>
-      </div>
-
-      <div className="dashboard-grid">
-        <div className="task-form-section">
-          <form onSubmit={handleAddTask} className="task-form-card auth-form">
-            <h3>Add New Task</h3>
-            <div className="input-group">
-              <input type="text" name="task_title" placeholder="Task Title" value={newTask.task_title} onChange={handleInputChange} required />
+      <main className="container dashboard">
+        <section className="heading">
+          <div>
+            <p className="dateline">
+              {today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+            </p>
+            <h1>My tasks</h1>
+          </div>
+          <div className="progress">
+            <div>
+              <span>
+                {completed} of {tasks.length} completed
+              </span>
+              <strong>{percent}%</strong>
             </div>
-            <div className="input-group">
-              <input type="text" name="description" placeholder="Description (Optional)" value={newTask.description} onChange={handleInputChange} />
+            <progress aria-label="Task completion" max="100" value={percent} />
+          </div>
+        </section>
+        {error && (
+          <div role="alert" className="alert">
+            {error}
+            <button type="button" disabled={busy} onClick={() => refresh()}>
+              Refresh tasks
+            </button>
+          </div>
+        )}
+        <div className="dashboard-grid">
+          <form onSubmit={addTask} className="panel add-form">
+            <h2>New task</h2>
+            <label>
+              Title
+              <input
+                name="task_title"
+                placeholder="e.g. Submit lab report"
+                value={newTask.task_title}
+                onChange={handleInput}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              Notes <span>(optional)</span>
+              <textarea
+                name="description"
+                placeholder="Add details"
+                rows="3"
+                maxLength={1000}
+                value={newTask.description}
+                onChange={handleInput}
+              />
+            </label>
+            <div className="schedule">
+              <label>
+                Due date
+                <input
+                  type="date"
+                  name="due_date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={newTask.due_date}
+                  onChange={handleInput}
+                  required
+                />
+              </label>
+              <label>
+                Priority
+                <select name="priority" value={newTask.priority} onChange={handleInput}>
+                  {['Low', 'Medium', 'High'].map((level) => (
+                    <option key={level}>{level}</option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <div className="input-group">
-              <input type="date" name="due_date" value={newTask.due_date} onChange={handleInputChange} required />
-            </div>
-            <div className="input-group">
-              <select name="priority" value={newTask.priority} onChange={handleInputChange} className="input-group select" style={{ width: '100%', padding: '0.75rem', borderRadius: '0.375rem', border: '1px solid #cbd5e1' }}>
-                <option value="Low">Low Priority</option>
-                <option value="Medium">Medium Priority</option>
-                <option value="High">High Priority</option>
-              </select>
-            </div>
-            <button type="submit" className="btn btn-primary btn-full">Add Task</button>
+            <button className="primary" disabled={busy}>
+              <Plus size={18} /> Add task
+            </button>
           </form>
-        </div>
-
-        <div className="task-list-section">
-          <div className="search-container">
-            <Search size={18} color="#94a3b8" />
-            <input 
-              type="text" 
-              placeholder="Search tasks..." 
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-
-          <div className="task-filters">
-            {['All', 'Pending', 'Completed'].map(f => (
-              <button 
-                key={f} 
-                className={`filter-tab ${filter === f ? 'active' : ''}`}
-                onClick={() => setFilter(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-
-          <div className="task-list">
-            {filteredTasks.length === 0 ? (
-              <p style={{ color: '#64748b' }}>No tasks found.</p>
-            ) : (
-              filteredTasks.map((task) => {
-                const smartDate = getSmartDate(task.due_date);
+          <section aria-label="Task list" className="tasks">
+            <label className="search">
+              <Search size={18} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search tasks"
+                placeholder="Search titles and notes"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <div className="tabs" aria-label="Filter tasks">
+              {Object.keys(counts).map((name) => (
+                <button
+                  key={name}
+                  aria-pressed={filter === name}
+                  onClick={() => {
+                    setFilter(name);
+                    setDeleting(null);
+                  }}
+                >
+                  {name} <span>{counts[name]}</span>
+                </button>
+              ))}
+            </div>
+            <div aria-live="polite" aria-busy={busy} className="task-list">
+              {!visible.length && (
+                <p className="panel empty">
+                  {busy
+                    ? 'Loading tasks…'
+                    : error
+                      ? 'Refresh to load your tasks.'
+                      : tasks.length
+                        ? 'No tasks match this view.'
+                        : 'Add your first task to start planning.'}
+                </p>
+              )}
+              {visible.map((task) => {
+                const done = task.status === 'Completed';
+                const due = dueLabel(task, today);
+                const action = done ? 'Reopen ' : 'Complete ';
                 return (
-                  <div key={task.id} className={`task-card ${task.status === 'Completed' ? 'completed' : ''}`}>
-                    <div className="task-content">
-                      <h4>
-                        {task.task_title}
-                        <span className={`priority-badge priority-${task.priority || 'Medium'}`}>
-                          {task.priority || 'Medium'}
+                  <article key={task.id} className={done ? 'panel task done' : 'panel task'}>
+                    <button
+                      className="toggle"
+                      aria-label={action + task.task_title}
+                      disabled={busy}
+                      onClick={() =>
+                        change(() =>
+                          api.put('/tasks/' + task.id, { status: done ? 'Pending' : 'Completed' })
+                        )
+                      }
+                    >
+                      {done ? <CircleCheck size={22} /> : <Circle size={22} />}
+                    </button>
+                    <div className="content">
+                      <h3>{task.task_title}</h3>
+                      {task.description && <p>{task.description}</p>}
+                      <div className="meta">
+                        <span className={'badge ' + task.priority}>{task.priority}</span>
+                        <span className={'due ' + due.style}>
+                          <CalendarDays size={14} />
+                          {due.label}
                         </span>
-                      </h4>
-                      <p>{task.description}</p>
-                      <span className={`task-meta ${smartDate.className}`}>{smartDate.text}</span>
+                      </div>
+                      {deleting === task.id && (
+                        <div className="confirm">
+                          <span>Delete this task?</span>
+                          <button disabled={busy} onClick={() => setDeleting(null)}>
+                            Cancel
+                          </button>
+                          <button
+                            className="remove"
+                            disabled={busy}
+                            onClick={() => change(() => api.delete('/tasks/' + task.id))}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <div className="task-actions">
-                      <button onClick={() => handleToggleStatus(task.id, task.status || 'Pending')} className="action-btn complete">
-                        <CheckCircle size={20} />
-                      </button>
-                      <button onClick={() => handleDelete(task.id)} className="action-btn delete">
-                        <Trash2 size={20} />
-                      </button>
-                    </div>
-                  </div>
+                    <button
+                      className="trash"
+                      disabled={busy}
+                      onClick={() => setDeleting(task.id)}
+                      aria-label={'Delete ' + task.task_title}
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </article>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          </section>
         </div>
-      </div>
-    </div>
+      </main>
+    </>
   );
-};
+}
 
 export default Dashboard;

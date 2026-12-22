@@ -1,18 +1,18 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'http://localhost:3000' 
+  baseURL: process.env.REACT_APP_API_URL || 'http://127.0.0.1:4000',
+  timeout: 12000,
 });
 
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+export const sessionKey = 'student-planner.session';
+
+api.interceptors.request.use((config) => {
+  const token = sessionStorage.getItem(sessionKey);
+  if (token && config.url.startsWith('/tasks')) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
 
 export default api;

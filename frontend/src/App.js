@@ -5,25 +5,15 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 
-const ProtectedRoute = ({ children }) => {
-  const { user } = useContext(AuthContext);
-  return user ? children : <Navigate to="/login" replace />;
-};
-
 function AppRoutes() {
+  const { user } = useContext(AuthContext);
+  const redirect = <Navigate to={user ? '/dashboard' : '/login'} replace />;
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/login" replace />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route 
-        path="/dashboard" 
-        element={
-          <ProtectedRoute>
-            <Dashboard />
-          </ProtectedRoute>
-        } 
-      />
+      <Route path="/login" element={user ? redirect : <Login />} />
+      <Route path="/register" element={user ? redirect : <Register />} />
+      <Route path="/dashboard" element={user ? <Dashboard /> : redirect} />
+      <Route path="*" element={redirect} />
     </Routes>
   );
 }

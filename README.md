@@ -4,7 +4,7 @@ A full-stack planner for assignments, lab work and project deadlines. The dashbo
 
 **React · Node.js · Express · SQLite**
 
-[Setup](#run-locally) · [API](#how-a-task-is-saved) · [Tests](#tests)
+[Setup](#run-locally) · [API](#how-a-task-is-saved) · [Tests](#tests) · [Second project — Stock Price Prediction using LSTM](docs/stock-price-prediction/)
 
 ![Student Planner showing four sample tasks, priority labels and 25% completion](docs/dashboard.png)
 

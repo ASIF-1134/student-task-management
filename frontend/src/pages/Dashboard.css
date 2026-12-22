@@ -358,3 +358,46 @@ progress::-moz-progress-bar {
     gap: 3px;
   }
 }
+
+.form-actions,
+.task-actions {
+  display: flex;
+  align-items: center;
+}
+.form-actions {
+  gap: 12px;
+  align-self: end;
+}
+.form-actions .primary {
+  flex: 1;
+}
+.cancel-edit {
+  color: var(--muted);
+  padding: 9px;
+  font-size: 14px;
+}
+.edit {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin-top: -7px;
+  color: #687992;
+}
+.edit:hover,
+.cancel-edit:hover {
+  color: var(--blue);
+}
+.task-actions button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+.task[data-editing='true'] {
+  border-color: var(--blue);
+}
+@media (max-width: 520px) {
+  .task-actions {
+    flex-direction: column;
+    gap: 9px;
+  }
+}

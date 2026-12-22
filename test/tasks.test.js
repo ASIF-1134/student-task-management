@@ -80,6 +80,7 @@ test('Every task operation requires a session', async (t) => {
     ['GET', '/tasks'],
     ['GET', '/tasks/1'],
     ['PUT', '/tasks/1'],
+    ['PATCH', '/tasks/1'],
     ['DELETE', '/tasks/1'],
   ]) {
     assert.equal((await request(method, route, method === 'GET' ? undefined : {})).status, 401);
@@ -130,10 +131,15 @@ test('Two accounts keep their task lists and changes separate', async (t) => {
     403
   );
   assert.equal((await request('PUT', route, { status: 'Completed' }, guest.token)).status, 404);
+  assert.equal(
+    (await request('PATCH', route, { ...sample, task_title: 'Other' }, guest.token)).status,
+    404
+  );
   assert.equal((await request('DELETE', route, undefined, guest.token)).status, 404);
   const list = await request('GET', '/tasks/' + owner.userId, undefined, owner.token);
   assert.equal(list.data.tasks.length, 1);
   assert.equal(list.data.tasks[0].status, 'Pending');
+  assert.equal(list.data.tasks[0].task_title, sample.task_title);
 });
 
 test('Invalid task data is rejected without saving changes', async (t) => {
@@ -173,4 +179,27 @@ test('Reopening an older SQLite file preserves tasks and adds priority only once
       await reopened.close();
     }
   }
+});
+
+test('Edit details and reschedule a completed task without changing its status or owner', async (t) => {
+  const { register, request } = await setup(t);
+  const owner = await register('Alex');
+  const { token, userId } = owner;
+  const created = await request('POST', '/tasks', sample, token);
+  const route = '/tasks/' + created.data.taskId;
+  assert.equal((await request('PUT', route, { status: 'Completed' }, token)).status, 204);
+  const edit = {
+    task_title: 'Final lab record',
+    description: 'Include figures',
+    priority: 'High',
+    due_date: '2028-03-12',
+  };
+  assert.equal((await request('PATCH', route, { ...edit, user_id: userId + 1 }, token)).status, 403);
+  assert.equal((await request('PATCH', route, edit, token)).status, 204);
+  assert.equal((await request('PATCH', route, { ...edit, priority: 'bad' }, token)).status, 400);
+  assert.equal((await request('PATCH', route, { ...edit, due_date: '2028-02-31' }, token)).status, 400);
+  const list = await request('GET', '/tasks', undefined, token);
+  assert.deepEqual(list.data.tasks, [
+    { ...edit, id: created.data.taskId, status: 'Completed', user_id: userId },
+  ]);
 });

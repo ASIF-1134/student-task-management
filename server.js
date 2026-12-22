@@ -22,7 +22,7 @@ function createApp(db, secret = randomBytes(32)) {
   app.use(express.json({ limit: '16kb' }));
   app.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (['POST', 'PUT'].includes(req.method) && (!req.body || Array.isArray(req.body))) {
+    if (['POST', 'PUT', 'PATCH'].includes(req.method) && (!req.body || Array.isArray(req.body))) {
       return res.status(400).json({ error: 'Send a JSON object.' });
     }
     next();
@@ -98,27 +98,40 @@ function createApp(db, secret = randomBytes(32)) {
     res.json({ tasks });
   });
 
-  app.post('/tasks', async (req, res) => {
+  function validateTask(req, res, next) {
     const { due_date, priority = 'Medium', user_id, description = '' } = req.body;
     if (user_id !== undefined && String(user_id) !== String(req.userId)) {
-      return res.status(403).json({ error: 'You can only create tasks for yourself.' });
+      return res.status(403).json({ error: 'You can only change your own tasks.' });
     }
     const title = text(req.body.task_title);
     if (!title || title.length > 120 || typeof description !== 'string' || description.length > 1000) {
-      return res
-        .status(400)
-        .json({
-          error: 'Use a title of 1–120 characters and a description of up to 1,000 characters.',
-        });
+      return res.status(400).json({
+        error: 'Use a title of 1–120 characters and a description of up to 1,000 characters.',
+      });
     }
     if (!validDate(due_date) || !['Low', 'Medium', 'High'].includes(priority)) {
       return res.status(400).json({ error: 'Choose a valid due date and priority.' });
     }
+    req.taskFields = [title, description.trim(), due_date, priority];
+    next();
+  }
+
+  app.post('/tasks', validateTask, async (req, res) => {
     const result = await db.run(
       'INSERT INTO Tasks (user_id, task_title, description, due_date, priority) VALUES (?, ?, ?, ?, ?)',
-      [req.userId, title, description.trim(), due_date, priority]
+      [req.userId, ...req.taskFields]
     );
     res.status(201).json({ taskId: result.id });
+  });
+
+  // Editing a task should never implicitly change its completion status.
+  app.patch('/tasks/:id', validateTask, async (req, res) => {
+    const result = await db.run(
+      'UPDATE Tasks SET task_title = ?, description = ?, due_date = ?, priority = ? WHERE id = ? AND user_id = ?',
+      [...req.taskFields, req.params.id, req.userId]
+    );
+    if (!result.changes) return res.status(404).json({ error: 'Task not found.' });
+    res.sendStatus(204);
   });
 
   app.put('/tasks/:id', async (req, res) => {

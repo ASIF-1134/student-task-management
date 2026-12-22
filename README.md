@@ -1,10 +1,10 @@
 # Student Task Management
 
-A full-stack planner for assignments, lab work and project deadlines. The dashboard puts unfinished tasks first, in due-date order. Marking a task complete moves it to the bottom of the list and updates the progress bar. You can reopen it without losing the notes or deadline.
+A full-stack planner for assignments, lab work and project deadlines. The dashboard puts unfinished tasks first, in due-date order. Marking a task complete moves it to the bottom of the list and updates the progress bar. You can also edit a title, change a deadline or adjust priority without losing the task’s completion status.
 
 **React · Node.js · Express · SQLite**
 
-[Setup](#run-locally) · [API](#how-a-task-is-saved) · [Tests](#tests) · [Second project — Stock Price Prediction using LSTM](docs/stock-price-prediction/)
+[Setup](#run-locally) · [API](#how-a-task-is-saved) · [Tests](#tests) · [Stock Price Prediction using LSTM](docs/stock-price-prediction/)
 
 ![Student Planner showing four sample tasks, priority labels and 25% completion](docs/dashboard.png)
 
@@ -29,7 +29,7 @@ npm start
 
 Open [localhost:3000](http://localhost:3000). Choose **Sign up**, create a local account with a test email and an eight-character or longer password, then sign in. The API listens on `127.0.0.1:4000` and creates `taskmanager.db` on first use.
 
-Try adding “Submit lab record” with a due date of today. Add a second task, complete one of them, then switch to **Pending**. The progress bar stays at 50% because it counts all your tasks, even when a filter hides one. Search matches both titles and notes.
+Try adding “Submit lab record” with a due date of today. Add a second task, complete one of them, then switch to **Pending**. The progress bar stays at 50% because it counts all your tasks, even when a filter hides one. Search matches both titles and notes. Use the pencil to reschedule a task. The form restores any unfinished new task when you save or cancel the edit.
 
 ## How a task is saved
 
@@ -44,6 +44,7 @@ Try adding “Submit lab record” with a due date of today. Add a second task, 
 | `POST /login` | Start a one-hour session |
 | `GET /tasks` | Get the signed-in account’s tasks |
 | `POST /tasks` | Add a task with Low, Medium or High priority |
+| `PATCH /tasks/:id` | Save the title, notes, due date and priority together |
 | `PUT /tasks/:id` | Change the status to Pending or Completed |
 | `DELETE /tasks/:id` | Remove one task |
 
@@ -56,7 +57,7 @@ npm test
 npm run build --prefix frontend
 ```
 
-The [API tests](test/tasks.test.js) run against isolated databases. One test creates two accounts and checks that the second account cannot see, change or remove the first account’s task. Another reopens an older database twice to check that adding task priorities preserves existing records.
+The test command runs the [API tests](test/tasks.test.js) and the separate [forecasting checks](docs/stock-price-prediction/). The API tests use isolated databases. One test creates two accounts and checks that the second account cannot see, change or remove the first account’s task. Another reopens an older database twice to check that adding task priorities preserves existing records.
 
 ## Local configuration
 

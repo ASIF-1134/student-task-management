@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useCallback } from 'react';
+import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import {
   LogOut,
   Trash2,
@@ -8,6 +8,8 @@ import {
   CalendarDays,
   ListChecks,
   Plus,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import api from '../services/api';
 import { AuthContext } from '../context/AuthContext';
@@ -38,6 +40,8 @@ function Dashboard() {
   const { logout } = useContext(AuthContext);
   const [tasks, setTasks] = useState([]);
   const [newTask, setNewTask] = useState(blankTask);
+  const [editing, setEditing] = useState(null);
+  const titleInput = useRef(null);
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(true);
@@ -97,9 +101,38 @@ function Dashboard() {
     setNewTask((previous) => ({ ...previous, [name]: value }));
   }
 
-  function addTask(event) {
+  function startEdit(task) {
+    setEditing({ id: task.id, draft: newTask });
+    setNewTask({
+      task_title: task.task_title,
+      description: task.description || '',
+      due_date: task.due_date || '',
+      priority: task.priority || 'Medium',
+    });
+    setDeleting(null);
+    setError('');
+    titleInput.current?.focus();
+    titleInput.current?.scrollIntoView({ block: 'center' });
+  }
+
+  function finishEdit() {
+    setNewTask(editing.draft);
+    setEditing(null);
+    setError('');
+  }
+
+  function saveTask(event) {
     event.preventDefault();
     if (!newTask.task_title.trim()) return setError('Enter a task title.');
+    if (editing) {
+      return change(
+        () => api.patch('/tasks/' + editing.id, newTask),
+        () => {
+          finishEdit();
+          setQuery('');
+        }
+      );
+    }
     change(
       () => api.post('/tasks', newTask),
       () => {
@@ -161,11 +194,12 @@ function Dashboard() {
           </div>
         )}
         <div className="dashboard-grid">
-          <form onSubmit={addTask} className="panel add-form">
-            <h2>New task</h2>
+          <form onSubmit={saveTask} className="panel add-form">
+            <h2>{editing ? 'Edit task' : 'New task'}</h2>
             <label>
               Title
               <input
+                ref={titleInput}
                 name="task_title"
                 placeholder="e.g. Submit lab report"
                 value={newTask.task_title}
@@ -207,9 +241,24 @@ function Dashboard() {
                 </select>
               </label>
             </div>
-            <button className="primary" disabled={busy}>
-              <Plus size={18} /> Add task
-            </button>
+            <div className="form-actions">
+              {editing && (
+                <button type="button" className="cancel-edit" disabled={busy} onClick={finishEdit}>
+                  Cancel
+                </button>
+              )}
+              <button className="primary" disabled={busy}>
+                {editing ? (
+                  <>
+                    <Check size={18} /> Save changes
+                  </>
+                ) : (
+                  <>
+                    <Plus size={18} /> Add task
+                  </>
+                )}
+              </button>
+            </div>
           </form>
           <section aria-label="Task list" className="tasks">
             <label className="search">
@@ -253,7 +302,11 @@ function Dashboard() {
                 const due = dueLabel(task, today);
                 const action = done ? 'Reopen ' : 'Complete ';
                 return (
-                  <article key={task.id} className={done ? 'panel task done' : 'panel task'}>
+                  <article
+                    key={task.id}
+                    className={done ? 'panel task done' : 'panel task'}
+                    data-editing={editing?.id === task.id}
+                  >
                     <button
                       className="toggle"
                       aria-label={action + task.task_title}
@@ -292,14 +345,25 @@ function Dashboard() {
                         </div>
                       )}
                     </div>
-                    <button
-                      className="trash"
-                      disabled={busy}
-                      onClick={() => setDeleting(task.id)}
-                      aria-label={'Delete ' + task.task_title}
-                    >
-                      <Trash2 size={17} />
-                    </button>
+                    <div className="task-actions">
+                      <button
+                        type="button"
+                        className="edit"
+                        disabled={busy || Boolean(editing)}
+                        onClick={() => startEdit(task)}
+                        aria-label={'Edit ' + task.task_title}
+                      >
+                        <Pencil size={17} />
+                      </button>
+                      <button
+                        className="trash"
+                        disabled={busy || Boolean(editing)}
+                        onClick={() => setDeleting(task.id)}
+                        aria-label={'Delete ' + task.task_title}
+                      >
+                        <Trash2 size={17} />
+                      </button>
+                    </div>
                   </article>
                 );
               })}

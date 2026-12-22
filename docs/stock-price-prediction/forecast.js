@@ -30,40 +30,68 @@ function samplePrices() {
   return items;
 }
 
-function parseCSV(text) {
-  // Only a strict, two-column numeric time series is accepted.
-  const rows = text
-    .replace(/^\uFEFF/, '')
-    .trim()
-    .split(/\r?\n/);
-  if (!/^date\s*,\s*value$/i.test(rows.shift()?.trim() || ''))
-    throw new Error('Use date,value as the first row. Use one observation per line.');
-  if (rows.length < 80 || rows.length > MAX_ROWS)
-    throw new Error('Provide 80 to 1,200 data rows, one observation per date.');
-  let previous = '';
-  return rows.map((row, i) => {
-    const cells = row.split(',').map((x) => x.trim());
-    const [date, raw] = cells;
-    const bad = (msg) => {
-      throw new Error('Row ' + (i + 2) + ': ' + msg);
-    };
-    if (cells.length !== 2) bad('expected two columns.');
+function checkPrices(items) {
+  if (!Array.isArray(items) || items.length < 80 || items.length > MAX_ROWS)
+    throw new Error('Use 80 to 1,200 closing prices for one stock.');
+  let prior = '';
+  for (const { date, value } of items) {
     if (
+      typeof date !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date
     )
-      bad('use a valid YYYY-MM-DD date.');
-    if (date <= previous) bad('dates must be unique and in ascending order.');
-    if (
-      !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) ||
-      !Number.isFinite(Number(raw)) ||
-      Math.abs(Number(raw)) > 1e9
-    )
-      bad('use a finite number between -1 billion and 1 billion.');
-    previous = date;
-    return { date, value: Number(raw) };
+      throw new Error('Use valid dates in YYYY-MM-DD format.');
+    if (date <= prior) throw new Error('Dates must be unique and in chronological order.');
+    if (!Number.isFinite(value) || value <= 0 || value > 1e9)
+      throw new Error('Each closing price must be positive and at most one billion.');
+    prior = date;
+  }
+}
+
+function parseCSV(text) {
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n/);
+  // Accept a single symbol in a simple comma-separated export. Reject ambiguous columns.
+  const cells = (line) =>
+    line.split(',').map((v) =>
+      v
+        .trim()
+        .replace(/^"([^"]*)"$/, '$1')
+        .trim()
+    );
+  const header = cells(lines.shift()).map((c) => c.toLowerCase());
+  const dates = header.filter((c) => ['timestamp', 'date'].includes(c));
+  const closes = header.filter((c) => ['value', 'close'].includes(c));
+  if (dates.length !== 1 || closes.length !== 1)
+    throw new Error('Include one Date and one Close column, or use date,value.');
+  const d = header.indexOf(dates[0]),
+    c = header.indexOf(closes[0]);
+  const symbol = header.findIndex((c) => c === 'symbol' || c === 'ticker');
+  const tickers = new Set();
+  const items = lines.map((line, i) => {
+    const row = cells(line);
+    if (row.length !== header.length || !/^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(row[c]))
+      throw new Error('Check the column count and closing price on row ' + (i + 2) + '.');
+    if (symbol >= 0) tickers.add(row[symbol].toUpperCase());
+    return { date: row[d], value: Number(row[c]) };
   });
+  if (tickers.size > 1 || tickers.has('')) throw new Error('Use one stock symbol per file.');
+  if (items.length > 1 && items[0].date > items[1].date) items.reverse();
+  checkPrices(items);
+  return items;
+}
+
+function withLatestClose(items, date, value) {
+  checkPrices(items);
+  const latest = items.at(-1).date;
+  if (date < latest) throw new Error('Enter a date on or after the last close.');
+  const next = date === latest ? items.slice(0, -1) : items.slice(1 - MAX_ROWS);
+  next.push({ date, value });
+  checkPrices(next);
+  return next;
 }
 
 const vector = (n) => new Float64Array(n);
@@ -206,14 +234,9 @@ function score(rows) {
   };
 }
 
-function run(items, config, progress = () => {}) {
-  const { trainPct, horizon, epochs } = config;
-  if (![70, 80, 90].includes(trainPct) || ![1, 3, 7].includes(horizon) || ![8, 16, 32].includes(epochs))
-    throw new Error('Unsupported experiment settings.');
+// Training statistics and weights use only values strictly before the split.
+function fitPrices(items, split, epochs, progress = () => {}) {
   const y = items.map((x) => x.value);
-  if (y.length < 80 || y.length > MAX_ROWS || y.some((x) => !Number.isFinite(x) || Math.abs(x) > 1e9))
-    throw new Error('Expected 80 to 1,200 valid observations.');
-  const split = Math.floor((y.length * trainPct) / 100);
   const diff = y.slice(1).map((value, i) => value - y[i]);
   const train = diff.slice(0, split - 1);
   const mean = train.reduce((sum, value) => sum + value, 0) / train.length;
@@ -224,7 +247,7 @@ function run(items, config, progress = () => {}) {
   lstm.fit(xs.slice(0, split - 1), epochs, progress);
 
   // At origin j, y[j] is the most recent known observation. Diff[j] is unknown.
-  function rollout(j) {
+  function rollout(j, horizon) {
     const context = xs.slice(j - WINDOW, j);
     const path = [];
     let level = y[j];
@@ -236,39 +259,94 @@ function run(items, config, progress = () => {}) {
     }
     return path;
   }
-  const rows = [];
-  for (let j = split - 1; j + horizon < y.length; j++) {
-    const k = j + horizon;
-    rows.push({
-      date: items[k].date,
-      origin: items[j].date,
-      actual: y[k],
-      prediction: rollout(j).at(-1),
-      naive: y[j],
-    });
-  }
-  return { rows, split, metrics: score(rows), future: rollout(y.length - 1) };
+
+  return rollout;
 }
 
-module.exports = { run, samplePrices, parseCSV, score, network, WINDOW };
+function backtest(items, split, horizon, rollout) {
+  const rows = [];
+  for (let j = split - 1; j + horizon < items.length; j++) {
+    const target = items[j + horizon];
+    rows.push({
+      date: target.date,
+      origin: items[j].date,
+      actual: target.value,
+      prediction: rollout(j, horizon).at(-1),
+      naive: items[j].value,
+    });
+  }
+  return rows;
+}
 
-if (require.main === module) {
-  const fs = require('node:fs');
-  const filename = process.argv[2];
-  if (filename && fs.statSync(filename).size > 200000) throw new Error('CSV limit is 200 KB.');
-  const data = filename ? parseCSV(fs.readFileSync(filename, 'utf8')) : samplePrices();
-  console.log(filename ? 'Local CSV' : 'Synthetic weekday closes', '·', data.length, 'observations');
-  const rows = [1, 3, 7].map((horizon) => {
-    const result = run(data, { trainPct: 80, horizon, epochs: 16 });
-    const metrics = result.metrics;
+function run(items, config, progress = () => {}) {
+  const { trainPct, horizon, epochs } = config;
+  if (![70, 80, 90].includes(trainPct) || ![1, 3, 7].includes(horizon) || ![8, 16, 32].includes(epochs))
+    throw new Error('Unsupported experiment settings.');
+  checkPrices(items);
+  const split = Math.floor((items.length * trainPct) / 100);
+  const rollout = fitPrices(items, split, epochs, progress);
+  const rows = backtest(items, split, horizon, rollout);
+  return { rows, split, metrics: score(rows), future: rollout(items.length - 1, horizon) };
+}
+
+// Lock the choice using earlier validation targets. No final test target
+// contributes to model selection or to its own prediction.
+function evaluatePrices(items) {
+  checkPrices(items);
+  const split = Math.floor(items.length * 0.8);
+  const history = items.slice(0, split);
+  const cutoff = Math.floor(split * 0.75);
+  const validation = fitPrices(history, cutoff, 16);
+  const evaluation = fitPrices(items, split, 16);
+  const selected = [1, 3, 7].map((horizon) => {
+    const validationMetrics = score(backtest(history, cutoff, horizon, validation));
+    const method = validationMetrics.mae < validationMetrics.baseline ? 'LSTM' : 'Last close';
+    const rows = backtest(items, split, horizon, evaluation);
+    const metrics = score(rows);
+    const errors = rows
+      .map((r) => Math.abs(r.actual - (method === 'LSTM' ? r.prediction : r.naive)))
+      .sort((a, b) => a - b);
     return {
       horizon,
-      train: result.split,
-      forecasts: result.rows.length,
-      'LSTM MAE': metrics.mae.toFixed(3),
-      'LSTM RMSE': metrics.rmse.toFixed(3),
-      'Last close MAE': metrics.baseline.toFixed(3),
+      method,
+      validationMetrics,
+      metrics,
+      rows,
+      testMAE: method === 'LSTM' ? metrics.mae : metrics.baseline,
+      error80: errors[Math.ceil(0.8 * errors.length) - 1],
     };
   });
-  console.table(rows);
+  // Only the separate forward forecast can use the whole input history.
+  const latest = items.at(-1);
+  const forward = fitPrices(items, items.length, 16)(items.length - 1, 7);
+  const results = selected.map((row) => {
+    const lstm = forward[row.horizon - 1];
+    const forecast = row.method === 'LSTM' ? lstm : latest.value;
+    return { ...row, lstm, forecast };
+  });
+  return { latest, split, cutoff, results };
+}
+
+const priceTools = {
+  run,
+  samplePrices,
+  parseCSV,
+  score,
+  network,
+  WINDOW,
+  withLatestClose,
+  evaluatePrices,
+  checkPrices,
+};
+if (typeof module !== 'undefined') {
+  module.exports = priceTools;
+  if (require.main === module)
+    require('./prices-cli.js')
+      .main(process.argv.slice(2))
+      .catch((error) => {
+        console.error(error.message);
+        process.exitCode = 1;
+      });
+} else {
+  window.priceTools = priceTools;
 }

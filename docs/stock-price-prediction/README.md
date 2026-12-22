@@ -1,8 +1,10 @@
 # Stock Price Prediction using LSTM
 
-I handled the end-to-end implementation of a stock forecasting project with my college team, from preparing the price series and training the LSTM to presenting forecasts in Streamlit. The original app requires a login.
+**Asif Ahamed S**
 
-This folder contains a separate, runnable example of the evaluation step. It uses simulated prices so anyone can reproduce the comparison without an account or access to the team’s data.
+I built a stock price forecasting application in Python. I prepared historical closing prices, trained a long short-term memory (LSTM) model and built a Streamlit interface to display the forecasts.
+
+The original app requires a login. This folder contains a separate example that uses simulated prices so you can run the evaluation without signing in.
 
 ## Does the model improve on the last closing price?
 
